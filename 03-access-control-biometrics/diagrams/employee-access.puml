@@ -1,0 +1,69 @@
+@startuml
+title Access Control — Employee Passage with 3-Tier Fallback
+
+actor Employee
+participant "Terminal App" as Terminal
+participant "API Application" as API
+database "Database" as DB
+participant "Cloud Face Recognition" as External
+participant "Terminal Local Storage" as Local
+
+autonumber
+
+Employee -> Terminal : Approaches the gate
+Terminal -> Terminal : Capture face image
+Terminal -> API : Photo + metadata (HTTPS/JSON)
+
+alt #LightCyan API responds within timeout
+    API -> External : Recognition request
+
+    alt Successful match
+        External --> API : Match + confidence score
+        API -> DB : Check access rights
+        DB --> API : Access allowed
+        API --> Terminal : Access Granted
+        Terminal --> Employee : Open turnstile
+
+    else #MistyRose Person not found
+        External --> API : Person Not Found
+        API --> Terminal : Access Denied
+        Terminal --> Employee : Access denied
+
+    else #MistyRose Low image quality
+        External --> API : Low Image Quality
+        API --> Terminal : Retry Required
+        Terminal --> Employee : Poor photo quality. Try again
+
+    else #MistyRose Cloud timeout / error  (Tier 2)
+        External --> API : Timeout / Error
+        API -> DB : Server-side fallback lookup
+
+        alt #LightCyan Database available
+            DB --> API : Access result
+            API --> Terminal : Access result
+            Terminal --> Employee : Result of check
+        else #MistyRose Database unavailable  (Tier 3)
+            API --> Terminal : Database unavailable
+            Terminal -> Local : Check encrypted allow-list
+            alt #LightCyan Found locally
+                Local --> Terminal : Access Allowed
+                Terminal --> Employee : Open turnstile
+            else Not found
+                Local --> Terminal : Not Found
+                Terminal --> Employee : Access denied
+            end
+        end
+    end
+
+else API unreachable (network / server down)  (Tier 3)
+    Terminal -> Local : Check encrypted allow-list
+    alt #LightCyan Found locally
+        Local --> Terminal : Access Allowed
+        Terminal --> Employee : Open turnstile
+    else #MistyRose Not found
+        Local --> Terminal : Not Found
+        Terminal --> Employee : Access denied
+    end
+end
+
+@enduml

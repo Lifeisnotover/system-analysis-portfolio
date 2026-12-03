@@ -1,0 +1,115 @@
+@startuml
+title Veterinary Clinic — Booking, Visit, and Payment Flow
+
+actor Client as c
+participant "UI (SPA)" as u
+participant "Backend API" as be
+database "PostgreSQL" as db
+participant "Payment Gateway" as p
+participant "Notification Service" as sms
+actor Administrator as a
+actor Doctor as d
+
+autonumber
+
+c -> u: Sign in / register
+u -> be: Validate credentials
+be -> db: Find or create client
+db --> be: Client found / created
+be --> c: Authorization token (JWT)
+
+group Book an appointment
+  c -> u: Select slot and services
+  u -> be: Check slot availability
+  be -> db: Verify doctor schedule
+  break #MistyRose Slot already taken
+    db --> be: Status: BOOKED
+    be --> u: Slot not available
+    u --> c: "This time is taken, please choose another slot"
+  end
+  db --> be: Slot is FREE
+
+  c -> u: Choose payment mode
+
+  alt #LightCyan Pay at clinic
+    u -> be: Create booking
+    be -> db: Create appointment (status = BOOKED), slot = BOOKED
+    db --> be: OK
+    u --> c: Booking confirmed
+  else Pay online
+    u -> be: Create booking
+    be -> db: Create appointment (status = AWAITING_PAYMENT), slot = HELD
+    db --> be: OK
+    u -> u: Redirect client to payment gateway
+    c -> p: Complete payment
+    alt Payment succeeded
+      p --> be: Webhook SUCCEEDED
+      be -> db: Appointment = PAID, slot = BOOKED
+      u --> c: Payment confirmed
+    else #MistyRose Insufficient funds
+      p --> be: Webhook FAILED (status remains AWAITING_PAYMENT)
+      be -> db: Update payment status
+      u --> c: Insufficient funds
+    else #MistyRose Gateway unavailable (HTTP 500)
+      p --> be: Error 500 (status remains AWAITING_PAYMENT)
+      be -> db: Update payment status
+      u --> c: Temporary error, please try later
+    end
+  end
+end
+
+par Notifications
+  be -> sms: Send confirmation to client
+  sms -> c: "You are booked"
+  be -> a: Internal notification (inbox)
+  be -> d: Internal notification (inbox)
+end
+
+d -> d: Prepare for the visit
+
+break Client cancels the appointment
+  c -> u: Press Cancel
+  u -> be: Cancellation request
+  be -> db: Appointment = CANCELLED
+  be -> db: Release slot (FREE)
+
+  opt #LightCyan Online payment had succeeded
+    be -> p: Refund request
+    p --> c: Funds returned
+  end
+
+  par Cancellation notifications
+    be -> sms: Notify client
+    be -> a: Cancellation notice
+    be -> d: Clear slot from schedule
+  end
+  u -> c: "Appointment cancelled"
+end
+
+be -> sms: 24h reminder trigger
+sms -> c: Reminder about the visit
+... time passes ...
+
+c -> a: Arrives at the clinic
+a -> be: Check-in (IN_PROGRESS)
+a -> d: Direct patient to the doctor
+d -> d: Examination and treatment
+
+opt #LightCyan Extra services during the visit
+  d -> be: Add services (ultrasound, lab tests)
+  be -> db: Recalculate appointment amount
+end
+
+d -> be: Complete visit (fill EMR)
+be -> db: Persist diagnosis and prescriptions
+d -> a: Send patient to reception
+
+opt #LightCyan Pay-at-clinic or remaining balance
+  a -> c: Announce the total
+  c -> a: Pays (card / cash)
+  a -> be: Record payment
+  be -> db: Appointment = COMPLETED
+  be -> p: Fiscalize receipt (card payments)
+end
+
+@enduml

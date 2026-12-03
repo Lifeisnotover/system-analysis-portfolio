@@ -1,0 +1,43 @@
+@startuml
+title Access Control — Administrator Workflow
+
+actor Admin as "Administrator"
+participant "Admin SPA (Web UI)" as SPA
+participant "API Application" as API
+database "Database" as DB
+participant "Cloud Face Recognition" as External
+
+autonumber
+
+Admin -> SPA : Open web UI
+SPA -> API : Auth request (HTTPS/JSON)
+API -> DB : Verify credentials
+DB --> API : OK
+API --> SPA : Access token
+
+Admin -> SPA : Open access log
+SPA -> API : GET /access-logs
+API -> DB : Read logs
+DB --> API : Result, confidence, decision source
+API --> SPA : JSON logs
+SPA --> Admin : Render journal
+
+alt #LightCyan Integration monitoring
+    Admin -> SPA : Open monitoring page
+    SPA -> API : GET /integration-status
+    API -> External : Health check
+    External --> API : Service status (OK / Error)
+    API --> SPA : Status + response time
+    SPA --> Admin : Display status
+end
+
+alt #LightCyan Integration settings
+    Admin -> SPA : Change API key / timeout
+    SPA -> API : PUT /integration-settings
+    API -> DB : Persist settings
+    DB --> API : OK
+    API --> SPA : Settings updated
+    SPA --> Admin : Save confirmation
+end
+
+@enduml

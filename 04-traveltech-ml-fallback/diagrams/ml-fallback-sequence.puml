@@ -1,0 +1,95 @@
+@startuml
+title TravelTech — ML Recommendations, Fallback, HOLD/TTL Booking
+
+actor "Traveller" as u
+participant "UI" as web
+participant "Backend API" as api
+participant "Recommendation Orchestrator" as or
+participant "ML Recommendation Service" as ml
+participant "Fallback Engine" as fb
+participant "Booking Service" as boo
+participant "Payment Gateway" as pay
+database "Main DB" as db
+database "Analytics DB" as adb
+
+autonumber
+
+== Recommendations ==
+
+u -> web: Open recommendations
+web -> api: GET /recommendations
+api -> or: Request recommendations (userId, params)
+
+group ML call
+    or -> ml: POST /predict (user context)
+
+    alt #LightCyan ML < 3 s and confidence >= threshold
+        ml --> or: Items + confidence
+        or --> api: ML recommendations
+        api --> web: 200 OK (recommendations)
+        web --> u: Personalized list
+
+    else #MistyRose ML down or response > 3 s
+        or -> fb: Activate fallback
+        fb -> db: User history
+        fb -> adb: Aggregated popularity
+        fb --> or: Fallback items
+        or --> api: Fallback result
+        api --> web: 200 OK
+        web --> u: Recommendations (same UI)
+
+    else #MistyRose Low confidence
+        ml --> or: Items + confidence < threshold
+        or -> fb: Activate fallback
+        fb -> db: User history
+        fb -> adb: Popular offers
+        fb --> or: Fallback items
+        or --> api: Fallback result
+        api --> web: 200 OK
+        web --> u: Recommendations (same UI)
+    end
+end
+
+== Booking ==
+
+u -> web: Select a trip option
+web -> api: POST /booking (travelOptionId)
+api -> boo: Check availability
+boo --> api: Availability status
+
+break #MistyRose Already taken
+    api --> web: 409 CONFLICT
+    web --> u: "Offer is no longer available, pick another"
+end
+
+api -> boo: Create HOLD
+boo --> api: Hold created
+
+note right of boo
+  HOLD has a TTL (e.g. 15 minutes).
+  Unpaid holds are released automatically.
+end note
+
+api -> db: Save booking (PENDING)
+db --> api: OK
+
+== Payment ==
+
+u -> web: Pay
+web -> api: POST /payment (bookingId)
+api -> pay: Create payment
+
+alt #LightCyan Payment succeeded
+    pay --> api: SUCCESS
+    api -> db: Status = CONFIRMED
+    api --> web: Booking confirmed
+    web --> u: Confirmation
+
+else #MistyRose Payment failed
+    pay --> api: FAILED
+    api -> db: Status = PAYMENT_FAILED
+    api --> web: Payment error
+    web --> u: Retry payment
+end
+
+@enduml
